@@ -94,13 +94,14 @@ local UnitGUID = UnitGUID
 local TSUnitName
 do
 	local UnitNameUnmodified = UnitNameUnmodified
+	local separator = FOREVER and " " or "-"
 	function TSUnitName(unit)
 		local name, server = UnitNameUnmodified(unit)
 		if issecretvalue(name) then return "<secret>" end
 		if not name then
 			return "??"
 		elseif server and server ~= "" then
-			name = name .."-".. server
+			name = name .. separator .. server
 		end
 		return name
 	end
@@ -1394,17 +1395,6 @@ function sh.CHAT_MSG_RAID_BOSS_EMOTE(msg, npcName, ...)
 	return strjoin("#", msg, npcName, tostringall(...))
 end
 
-function sh.CHAT_MSG_RAID_BOSS_WHISPER(...)
-	return strjoin("#", tostringall(mapvalues(ReplaceSecrets, ...)))
-end
-
-function sh.CHAT_MSG_MONSTER_YELL(...)
-	return strjoin("#", tostringall(mapvalues(ReplaceSecrets, ...)))
-end
-sh.CHAT_MSG_MONSTER_EMOTE = sh.CHAT_MSG_MONSTER_YELL
-sh.CHAT_MSG_MONSTER_SAY = sh.CHAT_MSG_MONSTER_YELL
-sh.CHAT_MSG_MONSTER_WHISPER = sh.CHAT_MSG_MONSTER_YELL
-
 do
 	local events = {}
 	do
@@ -1838,7 +1828,7 @@ do
 		if sh[event] then
 			line = sh[event](...)
 		else
-			line = strjoin("#", tostringall(...))
+			line = strjoin("#", tostringall(mapvalues(ReplaceSecrets, ...)))
 		end
 		if not line then return end
 		local stop = debugprofilestop() / 1000
@@ -2169,7 +2159,11 @@ do
 		[216] = "Quest",
 		[220] = "Story",
 		[226] = "20SOD",
+		[242] = "20Forever",
+		[243] = "10Forever",
 		[244] = "25TitanReforged",
+		[255] = "20Forever",
+		[256] = "10Forever",
 	}
 	local wowVersion, buildRevision = GetBuildInfo() -- Note that both returns here are strings, not numbers.
 	local tsVersion = C_AddOns.GetAddOnMetadata("Transcriptor", "Version")
@@ -2241,7 +2235,7 @@ do
 			end
 
 			hiddenAuraEngageList = {}
-			if not ShouldAurasBeSecret() then -- 12.1: enumerating auras errors for tainted code when auras are restricted (RequiresUnitAuraAccess)
+			if not RETAIL and not FOREVER and not ShouldAurasBeSecret() then -- 12.1: enumerating auras errors for tainted code when auras are restricted (RequiresUnitAuraAccess)
 				local GetAuraDataByIndex = C_UnitAuras.GetAuraDataByIndex
 				local UnitPosition = UnitPosition
 				local _, _, _, myInstance = UnitPosition("player")
