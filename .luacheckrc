@@ -84,6 +84,7 @@ read_globals = {
 	"UnitPercentHealthFromGUID",
 	"UnitPosition",
 	"UnitPower",
+	"UnitPowerBarID",
 	"UnitPowerMax",
 	"UnitPowerType",
 	"UnitTokenFromGUID",

@@ -1235,6 +1235,27 @@ do
 			return format("%s#%s#Target: %s#TargetOfTarget: %s", unit, tostringall(mapvalues(ReplaceSecrets, TSUnitName(unit), TSUnitName(unit.."target"), TSUnitName(unit.."targettarget"))))
 		end
 	end
+
+	function sh.UNIT_FACTION(unit)
+		if bossUnits[unit] or unit == "target" then
+			return format("-%s- [CanAttack:%s#IsFriend:%s#Exists:%s#IsVisible:%s#Name:%s#GUID:%s]", tostringall(unit, mapvalues(ReplaceSecrets, UnitCanAttack("player", unit), UnitIsFriend("player", unit), UnitExists(unit), UnitIsVisible(unit), TSUnitName(unit), TSUnitGUID(unit))))
+		end
+	end
+
+	function sh.UNIT_MODEL_CHANGED(unit)
+		if bossUnits[unit] or unit == "target" then
+			return format("-%s- [CanAttack:%s#Exists:%s#IsVisible:%s#Name:%s#GUID:%s#Level:%s]", tostringall(unit, mapvalues(ReplaceSecrets, UnitCanAttack("player", unit), UnitExists(unit), UnitIsVisible(unit), TSUnitName(unit), TSUnitGUID(unit), (UnitLevel(unit)))))
+		end
+	end
+
+	local UnitPowerBarID = UnitPowerBarID
+	function sh.UNIT_POWER_BAR_SHOW(unit)
+		if bossUnits[unit] or unit == "player" or unit == "target" then
+			local barId = UnitPowerBarID and UnitPowerBarID(unit)
+			return format("-%s- [BarID:%s#Name:%s#GUID:%s#AltPower:%s/%s]", tostringall(unit, mapvalues(ReplaceSecrets, barId, TSUnitName(unit), TSUnitGUID(unit), UnitPower(unit, 10), (UnitPowerMax(unit, 10)))))
+		end
+	end
+	sh.UNIT_POWER_BAR_HIDE = sh.UNIT_POWER_BAR_SHOW
 end
 
 function sh.PLAYER_TARGET_CHANGED()
@@ -1662,10 +1683,14 @@ local wowEvents = {
 	"UNIT_SPELLCAST_CHANNEL_START",
 	"UNIT_SPELLCAST_CHANNEL_STOP",
 	"UNIT_POWER_UPDATE",
+	"UNIT_POWER_BAR_SHOW",
+	"UNIT_POWER_BAR_HIDE",
 	"UPDATE_UI_WIDGET",
 	"UNIT_TARGET",
 	"INSTANCE_ENCOUNTER_ENGAGE_UNIT",
 	"UNIT_TARGETABLE_CHANGED",
+	"UNIT_FACTION",
+	"UNIT_MODEL_CHANGED",
 	"ENCOUNTER_START",
 	"ENCOUNTER_END",
 	"BOSS_KILL",
@@ -1705,6 +1730,10 @@ local eventCategories = {
 	ENCOUNTER_WARNING = "ENCOUNTER",
 	INSTANCE_ENCOUNTER_ENGAGE_UNIT = "COMBAT",
 	UNIT_TARGETABLE_CHANGED = "COMBAT",
+	UNIT_FACTION = "COMBAT",
+	UNIT_MODEL_CHANGED = "COMBAT",
+	UNIT_POWER_BAR_SHOW = "COMBAT",
+	UNIT_POWER_BAR_HIDE = "COMBAT",
 	CHAT_MSG_MONSTER_EMOTE = "MONSTER",
 	CHAT_MSG_MONSTER_SAY = "MONSTER",
 	CHAT_MSG_MONSTER_WHISPER = "MONSTER",
