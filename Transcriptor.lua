@@ -32,6 +32,7 @@ local collectNameplates = nil
 local collectPlayerAuras = nil
 local hiddenUnitAuraCollector = nil
 local playerSpellCollector = nil
+local deadUnits = nil
 local hiddenAuraPermList = {
 	[5384] = true, -- Feign Death
 	[209997] = true, -- Play Dead (Hunter Pet)
@@ -53,7 +54,7 @@ local debugprofilestop = debugprofilestop
 
 local C_Scenario, C_DeathInfo_GetSelfResurrectOptions, Enum = C_Scenario, C_DeathInfo.GetSelfResurrectOptions, Enum
 local IsEncounterInProgress, IsEncounterLimitingResurrections, IsEncounterSuppressingRelease = C_InstanceEncounter.IsEncounterInProgress, C_InstanceEncounter.IsEncounterLimitingResurrections, C_InstanceEncounter.IsEncounterSuppressingRelease
-local UnitInRaid, UnitInParty, UnitIsFriend, UnitCastingInfo, UnitChannelInfo = UnitInRaid, UnitInParty, UnitIsFriend, UnitCastingInfo, UnitChannelInfo
+local UnitIsFriend, UnitIsPlayer, UnitIsDead, UnitCastingInfo, UnitChannelInfo = UnitIsFriend, UnitIsPlayer, UnitIsDead, UnitCastingInfo, UnitChannelInfo
 local UnitCanAttack, UnitExists, UnitIsVisible, UnitClassification = UnitCanAttack, UnitExists, UnitIsVisible, UnitClassification
 local UnitPower, UnitPowerMax, UnitPowerType, UnitHealth, UnitHealthMax = UnitPower, UnitPowerMax, UnitPowerType, UnitHealth, UnitHealthMax
 local UnitLevel, UnitCreatureType, UnitPercentHealthFromGUID, UnitTokenFromGUID = UnitLevel, UnitCreatureType, UnitPercentHealthFromGUID, UnitTokenFromGUID
@@ -1098,7 +1099,7 @@ do
 	local function safeUnit(unit)
 		if bossUnits[unit] then -- Accept any boss unit
 			return true
-		elseif wantedUnits[unit] and not UnitIsUnit("player", unit) and not UnitInRaid(unit) and not UnitInParty(unit) then
+		elseif wantedUnits[unit] and not UnitIsPlayer(unit) then
 			for k in next, bossUnits do
 				local isBossUnit = UnitIsUnit(unit, k)
 				if not issecretvalue(isBossUnit) and isBossUnit then -- Reject if the unit is also a boss unit
@@ -1109,13 +1110,18 @@ do
 		end
 	end
 
+	local function LogSecretSpellcast(unit, castId, spellId, ...)
+		if safeUnit(unit) then
+			local info = strjoin(":", tostringall(mapvalues(ReplaceSecrets, unit, castId, spellId, ...)))
+			local powerType, powerToken = UnitPowerType(unit)
+			return format("%s#%s#{Target:%s} [Level:%s#Classification:%s#CanAttack:%s#PowerType:%s/%s] [[%s]]", tostringall(mapvalues(ReplaceSecrets, TSUnitName(unit), TSUnitGUID(unit), TSUnitName(unit.."target"), UnitLevel(unit), UnitClassification(unit), UnitCanAttack("player", unit), powerType, powerToken, info)))
+		end
+	end
+
 	function sh.UNIT_SPELLCAST_STOP(unit, castId, spellId, ...)
 		local isSecret = issecretvalue(spellId)
 		if isSecret then
-			if bossUnits[unit] or unit == "target" then
-				local info = strjoin(":", tostringall(mapvalues(ReplaceSecrets, unit, castId, spellId, ...)))
-				return format("%s#%s#{Target:%s} [[%s]]", TSUnitName(unit), TSUnitGUID(unit), TSUnitName(unit.."target"), info)
-			end
+			return LogSecretSpellcast(unit, castId, spellId, ...)
 		elseif safeUnit(unit) then
 			local maxHP = UnitHealthMax(unit)
 			local maxPower = UnitPowerMax(unit)
@@ -1129,10 +1135,7 @@ do
 	function sh.UNIT_SPELLCAST_INTERRUPTED(unit, castId, spellId, ...)
 		local isSecret = issecretvalue(spellId)
 		if isSecret then
-			if bossUnits[unit] or unit == "target" then
-				local info = strjoin(":", tostringall(mapvalues(ReplaceSecrets, unit, castId, spellId, ...)))
-				return format("%s#%s#{Target:%s} [[%s]]", mapvalues(ReplaceSecrets, TSUnitName(unit), TSUnitGUID(unit), TSUnitName(unit.."target"), info))
-			end
+			return LogSecretSpellcast(unit, castId, spellId, ...)
 		elseif safeUnit(unit) then
 			if TIMERS_SPECIAL_EVENTS.UNIT_SPELLCAST_INTERRUPTED[spellId] then
 				local name = TIMERS_SPECIAL_EVENTS.UNIT_SPELLCAST_INTERRUPTED[spellId][MobId(UnitGUID(unit))]
@@ -1153,9 +1156,7 @@ do
 	function sh.UNIT_SPELLCAST_SUCCEEDED(unit, castId, spellId, ...)
 		local isSecret = issecretvalue(spellId)
 		if isSecret then
-			if bossUnits[unit] or unit == "target" then
-				return format("%s#%s#{Target:%s} [[%s]]", mapvalues(ReplaceSecrets, TSUnitName(unit), TSUnitGUID(unit), TSUnitName(unit.."target"), strjoin(":", tostringall(mapvalues(ReplaceSecrets, unit, castId, spellId, ...)))))
-			end
+			return LogSecretSpellcast(unit, castId, spellId, ...)
 		elseif safeUnit(unit) then
 			if castId ~= prevCast then
 				prevCast = castId
@@ -1198,9 +1199,7 @@ do
 	function sh.UNIT_SPELLCAST_START(unit, castId, spellId, ...)
 		local isSecret = issecretvalue(spellId)
 		if isSecret then
-			if bossUnits[unit] or unit == "target" then
-				return format("%s#%s#{Target:%s} [[%s]]", mapvalues(ReplaceSecrets, TSUnitName(unit), TSUnitGUID(unit), TSUnitName(unit.."target"), strjoin(":", tostringall(mapvalues(ReplaceSecrets, unit, castId, spellId, ...)))))
-			end
+			return LogSecretSpellcast(unit, castId, spellId, ...)
 		elseif safeUnit(unit) then
 			local _, _, _, startTime, endTime = UnitCastingInfo(unit)
 			local time = ((endTime or 0) - (startTime or 0)) / 1000
@@ -1215,9 +1214,7 @@ do
 	function sh.UNIT_SPELLCAST_CHANNEL_START(unit, castId, spellId, ...)
 		local isSecret = issecretvalue(spellId)
 		if isSecret then
-			if bossUnits[unit] or unit == "target" then
-				return format("%s#%s#{Target:%s} [[%s]]", mapvalues(ReplaceSecrets, TSUnitName(unit), TSUnitGUID(unit), TSUnitName(unit.."target"), strjoin(":", tostringall(mapvalues(ReplaceSecrets, unit, castId, spellId, ...)))))
-			end
+			return LogSecretSpellcast(unit, castId, spellId, ...)
 		elseif safeUnit(unit) then
 			local _, _, _, startTime, endTime = UnitChannelInfo(unit)
 			local time = ((endTime or 0) - (startTime or 0)) / 1000
@@ -1230,21 +1227,38 @@ do
 		end
 	end
 
+	function sh.UNIT_SPELLCAST_INTERRUPTIBLE(unit)
+		if safeUnit(unit) then
+			local canAttack = UnitCanAttack("player", unit)
+			return format("-%s- [Name:%s#GUID:%s#Level:%s#CanAttack:%s]", tostringall(unit, mapvalues(ReplaceSecrets, TSUnitName(unit), TSUnitGUID(unit), UnitLevel(unit), canAttack)))
+		end
+	end
+	sh.UNIT_SPELLCAST_NOT_INTERRUPTIBLE = sh.UNIT_SPELLCAST_INTERRUPTIBLE
+
 	function sh.UNIT_TARGET(unit)
 		if safeUnit(unit) then
-			return format("%s#%s#Target: %s#TargetOfTarget: %s", unit, tostringall(mapvalues(ReplaceSecrets, TSUnitName(unit), TSUnitName(unit.."target"), TSUnitName(unit.."targettarget"))))
+			local name = TSUnitName(unit)
+			if name == "<secret>" then
+				local powerType, powerToken = UnitPowerType(unit)
+				return format("%s#%s#Target: %s#TargetOfTarget: %s#Level:%s#Classification:%s#CanAttack:%s#PowerType:%s/%s", unit, tostringall(mapvalues(ReplaceSecrets, name, TSUnitName(unit.."target"), TSUnitName(unit.."targettarget"), UnitLevel(unit), UnitClassification(unit), UnitCanAttack("player", unit), powerType, powerToken)))
+			else
+				local targetOfTarget = TSUnitName(unit.."targettarget")
+				return format("%s#%s#Target: %s#TargetOfTarget: %s", unit, tostringall(mapvalues(ReplaceSecrets, name, TSUnitName(unit.."target"), targetOfTarget)))
+			end
 		end
 	end
 
 	function sh.UNIT_FACTION(unit)
-		if bossUnits[unit] or unit == "target" then
-			return format("-%s- [CanAttack:%s#IsFriend:%s#Exists:%s#IsVisible:%s#Name:%s#GUID:%s]", tostringall(unit, mapvalues(ReplaceSecrets, UnitCanAttack("player", unit), UnitIsFriend("player", unit), UnitExists(unit), UnitIsVisible(unit), TSUnitName(unit), TSUnitGUID(unit))))
+		if safeUnit(unit) then
+			local classification = UnitClassification(unit)
+			return format("-%s- [CanAttack:%s#IsFriend:%s#Exists:%s#IsVisible:%s#Name:%s#GUID:%s#Level:%s#Classification:%s]", tostringall(unit, mapvalues(ReplaceSecrets, UnitCanAttack("player", unit), UnitIsFriend("player", unit), UnitExists(unit), UnitIsVisible(unit), TSUnitName(unit), TSUnitGUID(unit), UnitLevel(unit), classification)))
 		end
 	end
 
 	function sh.UNIT_MODEL_CHANGED(unit)
-		if bossUnits[unit] or unit == "target" then
-			return format("-%s- [CanAttack:%s#Exists:%s#IsVisible:%s#Name:%s#GUID:%s#Level:%s]", tostringall(unit, mapvalues(ReplaceSecrets, UnitCanAttack("player", unit), UnitExists(unit), UnitIsVisible(unit), TSUnitName(unit), TSUnitGUID(unit), (UnitLevel(unit)))))
+		if safeUnit(unit) then
+			local powerType, powerToken = UnitPowerType(unit)
+			return format("-%s- [CanAttack:%s#Exists:%s#IsVisible:%s#Name:%s#GUID:%s#Level:%s#Classification:%s#PowerType:%s/%s]", tostringall(unit, mapvalues(ReplaceSecrets, UnitCanAttack("player", unit), UnitExists(unit), UnitIsVisible(unit), TSUnitName(unit), TSUnitGUID(unit), UnitLevel(unit), UnitClassification(unit), powerType, powerToken)))
 		end
 	end
 
@@ -1256,24 +1270,52 @@ do
 		end
 	end
 	sh.UNIT_POWER_BAR_HIDE = sh.UNIT_POWER_BAR_SHOW
-end
 
-function sh.PLAYER_TARGET_CHANGED()
-	local guid = UnitGUID("target")
-	if guid and not UnitInRaid("target") and not UnitInParty("target") then
-		local level = UnitLevel("target") or "nil"
-		local reaction = "Hostile"
-		if UnitIsFriend("target", "player") then reaction = "Friendly" end
-		local classification = UnitClassification("target") or "nil"
-		local creatureType = UnitCreatureType("target") or "nil"
-		local typeclass = classification == "normal" and creatureType or (classification.." "..creatureType)
-		local name = TSUnitName("target")
-		return (format("%s %s (%s) - %s # %s", tostringall(mapvalues(ReplaceSecrets, level, reaction, typeclass, name, guid))))
+	function sh.UNIT_DISPLAYPOWER(unit)
+		if safeUnit(unit) then
+			local powerType, powerToken = UnitPowerType(unit)
+			local guid = TSUnitGUID(unit)
+			return format("-%s- [PowerType:%s/%s#Level:%s#Classification:%s#CanAttack:%s#Name:%s#GUID:%s]", tostringall(unit, mapvalues(ReplaceSecrets, powerType, powerToken, UnitLevel(unit), UnitClassification(unit), UnitCanAttack("player", unit), TSUnitName(unit), guid)))
+		end
+	end
+
+	function sh.UNIT_FLAGS(unit)
+		if not bossUnits[unit] and not wantedUnits[unit] then return end
+		if UnitIsDead(unit) then
+			if not deadUnits[unit] and safeUnit(unit) then
+				deadUnits[unit] = true
+				local guid = TSUnitGUID(unit)
+				return format("-%s- [Dead:true#Level:%s#Classification:%s#CanAttack:%s#Name:%s#GUID:%s]", tostringall(unit, mapvalues(ReplaceSecrets, UnitLevel(unit), UnitClassification(unit), UnitCanAttack("player", unit), TSUnitName(unit), guid)))
+			end
+		elseif deadUnits[unit] then
+			deadUnits[unit] = nil
+		end
 	end
 end
 
+function sh.PLAYER_TARGET_CHANGED()
+	if not UnitExists("target") or UnitIsPlayer("target") then
+		deadUnits.target = nil
+		return
+	end
+	local isDead = UnitIsDead("target")
+	deadUnits.target = isDead or nil
+	local guid = UnitGUID("target")
+	local level = UnitLevel("target") or "nil"
+	local reaction = "Hostile"
+	if UnitIsFriend("target", "player") then reaction = "Friendly" end
+	local classification = UnitClassification("target") or "nil"
+	local rawCreatureType = UnitCreatureType("target")
+	local creatureType = ReplaceSecrets(rawCreatureType) or "nil"
+	local typeclass = (classification == "normal" and creatureType ~= "<secret>") and creatureType or (classification.." "..creatureType)
+	local name = TSUnitName("target")
+	local powerType, powerToken = UnitPowerType("target")
+	return (format("%s %s (%s) - %s # %s [PowerType:%s/%s#Dead:%s]", tostringall(mapvalues(ReplaceSecrets, level, reaction, typeclass, name, guid, powerType, powerToken, isDead))))
+end
+
 function sh.UNIT_TARGETABLE_CHANGED(unit)
-	return format("-%s- [CanAttack:%s#Exists:%s#IsVisible:%s#Name:%s#GUID:%s#Classification:%s#Health:%s]", tostringall(unit, mapvalues(ReplaceSecrets, UnitCanAttack("player", unit), UnitExists(unit), UnitIsVisible(unit), TSUnitName(unit), TSUnitGUID(unit), UnitClassification(unit), (UnitHealth(unit)))))
+	local health = UnitHealth(unit)
+	return format("-%s- [CanAttack:%s#Exists:%s#IsVisible:%s#Name:%s#GUID:%s#Classification:%s#Level:%s#Dead:%s#Health:%s]", tostringall(unit, mapvalues(ReplaceSecrets, UnitCanAttack("player", unit), UnitExists(unit), UnitIsVisible(unit), TSUnitName(unit), TSUnitGUID(unit), UnitClassification(unit), UnitLevel(unit), UnitIsDead(unit), health)))
 end
 
 do
@@ -1610,6 +1652,7 @@ do
 end
 
 function sh.NAME_PLATE_UNIT_ADDED(unit)
+	deadUnits[unit] = nil
 	local guid = UnitGUID(unit)
 	if not issecretvalue(guid) then
 		if not collectNameplates[guid] then
@@ -1617,10 +1660,23 @@ function sh.NAME_PLATE_UNIT_ADDED(unit)
 			local name = TSUnitName(unit)
 			return strjoin("#", name, guid)
 		end
-	else
+	elseif not UnitIsPlayer(unit) then
 		local level = UnitLevel(unit)
-		if level > 0 then
-			return strjoin("#", level)
+		if level == -1 or level > 0 then
+			local powerType, powerToken = UnitPowerType(unit)
+			return format("-%s- [Level:%s#Classification:%s#CanAttack:%s#PowerType:%s/%s]", tostringall(unit, mapvalues(ReplaceSecrets, level, UnitClassification(unit), UnitCanAttack("player", unit), powerType, powerToken)))
+		end
+	end
+end
+
+function sh.NAME_PLATE_UNIT_REMOVED(unit)
+	deadUnits[unit] = nil
+	local guid = UnitGUID(unit)
+	if issecretvalue(guid) and not UnitIsPlayer(unit) then
+		local level = UnitLevel(unit)
+		if level == -1 or level > 0 then
+			local isDead = UnitIsDead(unit)
+			return format("-%s- [Level:%s#Classification:%s#CanAttack:%s#Dead:%s]", tostringall(unit, mapvalues(ReplaceSecrets, level, UnitClassification(unit), UnitCanAttack("player", unit), isDead)))
 		end
 	end
 end
@@ -1682,9 +1738,12 @@ local wowEvents = {
 	"UNIT_SPELLCAST_INTERRUPTED",
 	"UNIT_SPELLCAST_CHANNEL_START",
 	"UNIT_SPELLCAST_CHANNEL_STOP",
+	"UNIT_SPELLCAST_INTERRUPTIBLE",
+	"UNIT_SPELLCAST_NOT_INTERRUPTIBLE",
 	"UNIT_POWER_UPDATE",
 	"UNIT_POWER_BAR_SHOW",
 	"UNIT_POWER_BAR_HIDE",
+	"UNIT_DISPLAYPOWER",
 	"UPDATE_UI_WIDGET",
 	"UNIT_TARGET",
 	"INSTANCE_ENCOUNTER_ENGAGE_UNIT",
@@ -1716,6 +1775,9 @@ local wowEvents = {
 if not RETAIL and not FOREVER then
 	wowEvents[#wowEvents+1] = "COMBAT_LOG_EVENT_UNFILTERED"
 	wowEvents[#wowEvents+1] = "UNIT_AURA"
+else
+	wowEvents[#wowEvents+1] = "UNIT_FLAGS"
+	wowEvents[#wowEvents+1] = "NAME_PLATE_UNIT_REMOVED"
 end
 
 local eventCategories = {
@@ -1734,6 +1796,8 @@ local eventCategories = {
 	UNIT_MODEL_CHANGED = "COMBAT",
 	UNIT_POWER_BAR_SHOW = "COMBAT",
 	UNIT_POWER_BAR_HIDE = "COMBAT",
+	UNIT_DISPLAYPOWER = "COMBAT",
+	UNIT_FLAGS = "COMBAT",
 	CHAT_MSG_MONSTER_EMOTE = "MONSTER",
 	CHAT_MSG_MONSTER_SAY = "MONSTER",
 	CHAT_MSG_MONSTER_WHISPER = "MONSTER",
@@ -1748,6 +1812,8 @@ local eventCategories = {
 	UNIT_SPELLCAST_INTERRUPTED = "UNIT_SPELLCAST",
 	UNIT_SPELLCAST_CHANNEL_START = "UNIT_SPELLCAST",
 	UNIT_SPELLCAST_CHANNEL_STOP = "UNIT_SPELLCAST",
+	UNIT_SPELLCAST_INTERRUPTIBLE = "UNIT_SPELLCAST",
+	UNIT_SPELLCAST_NOT_INTERRUPTIBLE = "UNIT_SPELLCAST",
 	UNIT_TARGET = "UNIT_SPELLCAST",
 	PLAYER_MAP_CHANGED = "ZONE_CHANGED",
 	ZONE_CHANGED = "ZONE_CHANGED",
@@ -1800,6 +1866,7 @@ local eventCategories = {
 	CHAT_MSG_ADDON = "NONE",
 	CHAT_MSG_RAID_WARNING = "NONE",
 	NAME_PLATE_UNIT_ADDED = "NONE",
+	NAME_PLATE_UNIT_REMOVED = "NONE",
 	GOSSIP_SHOW = "NONE",
 }
 Transcriptor.EventCategories = eventCategories
@@ -2209,6 +2276,7 @@ do
 			collectNameplates = {}
 			hiddenUnitAuraCollector = {}
 			playerSpellCollector = {}
+			deadUnits = {}
 			previousSpecialEvent = nil
 			if not logStartTime or (debugprofilestop()/1000)-logStartTime > 3 then
 				compareStartTime = debugprofilestop()
@@ -2785,6 +2853,7 @@ function Transcriptor:StopLog(silent)
 		collectNameplates = nil
 		hiddenUnitAuraCollector = nil
 		playerSpellCollector = nil
+		deadUnits = nil
 		prevEncounterStart = nil
 
 		return logName
