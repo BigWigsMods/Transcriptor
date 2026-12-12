@@ -55,7 +55,7 @@ local debugprofilestop = debugprofilestop
 local C_Scenario, C_DeathInfo_GetSelfResurrectOptions, Enum = C_Scenario, C_DeathInfo.GetSelfResurrectOptions, Enum
 local IsEncounterInProgress, IsEncounterLimitingResurrections, IsEncounterSuppressingRelease = C_InstanceEncounter.IsEncounterInProgress, C_InstanceEncounter.IsEncounterLimitingResurrections, C_InstanceEncounter.IsEncounterSuppressingRelease
 local UnitIsFriend, UnitIsPlayer, UnitIsDead, UnitCastingInfo, UnitChannelInfo = UnitIsFriend, UnitIsPlayer, UnitIsDead, UnitCastingInfo, UnitChannelInfo
-local UnitCanAttack, UnitExists, UnitIsVisible, UnitClassification = UnitCanAttack, UnitExists, UnitIsVisible, UnitClassification
+local UnitCanAttack, UnitExists, UnitIsVisible, UnitClassification, UnitAffectingCombat = UnitCanAttack, UnitExists, UnitIsVisible, UnitClassification, UnitAffectingCombat
 local UnitPower, UnitPowerMax, UnitPowerType, UnitHealth, UnitHealthMax = UnitPower, UnitPowerMax, UnitPowerType, UnitHealth, UnitHealthMax
 local UnitLevel, UnitCreatureType, UnitPercentHealthFromGUID, UnitTokenFromGUID = UnitLevel, UnitCreatureType, UnitPercentHealthFromGUID, UnitTokenFromGUID
 local GetInstanceInfo = GetInstanceInfo
@@ -1279,7 +1279,7 @@ do
 		end
 	end
 
-	function sh.UNIT_FLAGS(unit)
+	function sh.UNIT_HEALTH(unit)
 		if not bossUnits[unit] and not wantedUnits[unit] then return end
 		if UnitIsDead(unit) then
 			if not deadUnits[unit] and safeUnit(unit) then
@@ -1291,26 +1291,42 @@ do
 			deadUnits[unit] = nil
 		end
 	end
+
+	function sh.UNIT_FLAGS(unit)
+		if bossUnits[unit] or (safeUnit(unit) and UnitLevel(unit) == -1 and not UnitIsFriend("player", unit)) then
+			local guid = TSUnitGUID(unit)
+			return format("-%s- [Combat:%s#CanAttack:%s#IsVisible:%s#Dead:%s#Name:%s#GUID:%s]", tostringall(unit, mapvalues(ReplaceSecrets, UnitAffectingCombat(unit), UnitCanAttack("player", unit), UnitIsVisible(unit), UnitIsDead(unit), TSUnitName(unit), guid)))
+		end
+	end
 end
 
-function sh.PLAYER_TARGET_CHANGED()
-	if not UnitExists("target") or UnitIsPlayer("target") then
-		deadUnits.target = nil
-		return
+do
+	local function logTargetOrFocus(unit)
+		if not UnitExists(unit) or UnitIsPlayer(unit) then
+			deadUnits[unit] = nil
+			return
+		end
+		local isDead = UnitIsDead(unit)
+		deadUnits[unit] = isDead or nil
+		local inCombat = UnitAffectingCombat(unit)
+		local guid = UnitGUID(unit)
+		local level = UnitLevel(unit) or "nil"
+		local reaction = "Hostile"
+		if UnitIsFriend(unit, "player") then reaction = "Friendly" end
+		local classification = UnitClassification(unit) or "nil"
+		local rawCreatureType = UnitCreatureType(unit)
+		local creatureType = ReplaceSecrets(rawCreatureType) or "nil"
+		local typeclass = (classification == "normal" and creatureType ~= "<secret>") and creatureType or (classification.." "..creatureType)
+		local name = TSUnitName(unit)
+		local powerType, powerToken = UnitPowerType(unit)
+		return (format("%s %s (%s) - %s # %s [PowerType:%s/%s#Dead:%s#Combat:%s]", tostringall(mapvalues(ReplaceSecrets, level, reaction, typeclass, name, guid, powerType, powerToken, isDead, inCombat))))
 	end
-	local isDead = UnitIsDead("target")
-	deadUnits.target = isDead or nil
-	local guid = UnitGUID("target")
-	local level = UnitLevel("target") or "nil"
-	local reaction = "Hostile"
-	if UnitIsFriend("target", "player") then reaction = "Friendly" end
-	local classification = UnitClassification("target") or "nil"
-	local rawCreatureType = UnitCreatureType("target")
-	local creatureType = ReplaceSecrets(rawCreatureType) or "nil"
-	local typeclass = (classification == "normal" and creatureType ~= "<secret>") and creatureType or (classification.." "..creatureType)
-	local name = TSUnitName("target")
-	local powerType, powerToken = UnitPowerType("target")
-	return (format("%s %s (%s) - %s # %s [PowerType:%s/%s#Dead:%s]", tostringall(mapvalues(ReplaceSecrets, level, reaction, typeclass, name, guid, powerType, powerToken, isDead))))
+	function sh.PLAYER_TARGET_CHANGED()
+		return logTargetOrFocus("target")
+	end
+	function sh.PLAYER_FOCUS_CHANGED()
+		return logTargetOrFocus("focus")
+	end
 end
 
 function sh.UNIT_TARGETABLE_CHANGED(unit)
@@ -1664,7 +1680,8 @@ function sh.NAME_PLATE_UNIT_ADDED(unit)
 		local level = UnitLevel(unit)
 		if level == -1 or level > 0 then
 			local powerType, powerToken = UnitPowerType(unit)
-			return format("-%s- [Level:%s#Classification:%s#CanAttack:%s#PowerType:%s/%s]", tostringall(unit, mapvalues(ReplaceSecrets, level, UnitClassification(unit), UnitCanAttack("player", unit), powerType, powerToken)))
+			local inCombat = UnitAffectingCombat(unit)
+			return format("-%s- [Level:%s#Classification:%s#CanAttack:%s#PowerType:%s/%s#Combat:%s]", tostringall(unit, mapvalues(ReplaceSecrets, level, UnitClassification(unit), UnitCanAttack("player", unit), powerType, powerToken, inCombat)))
 		end
 	end
 end
@@ -1732,6 +1749,7 @@ local wowEvents = {
 	"RAID_BOSS_EMOTE",
 	"RAID_BOSS_WHISPER",
 	"PLAYER_TARGET_CHANGED",
+	"PLAYER_FOCUS_CHANGED",
 	"UNIT_SPELLCAST_START",
 	"UNIT_SPELLCAST_STOP",
 	"UNIT_SPELLCAST_SUCCEEDED",
@@ -1776,7 +1794,9 @@ if not RETAIL and not FOREVER then
 	wowEvents[#wowEvents+1] = "COMBAT_LOG_EVENT_UNFILTERED"
 	wowEvents[#wowEvents+1] = "UNIT_AURA"
 else
+	wowEvents[#wowEvents+1] = "UNIT_HEALTH"
 	wowEvents[#wowEvents+1] = "UNIT_FLAGS"
+	wowEvents[#wowEvents+1] = "UNIT_DIED"
 	wowEvents[#wowEvents+1] = "NAME_PLATE_UNIT_REMOVED"
 end
 
@@ -1797,7 +1817,7 @@ local eventCategories = {
 	UNIT_POWER_BAR_SHOW = "COMBAT",
 	UNIT_POWER_BAR_HIDE = "COMBAT",
 	UNIT_DISPLAYPOWER = "COMBAT",
-	UNIT_FLAGS = "COMBAT",
+	UNIT_HEALTH = "COMBAT",
 	CHAT_MSG_MONSTER_EMOTE = "MONSTER",
 	CHAT_MSG_MONSTER_SAY = "MONSTER",
 	CHAT_MSG_MONSTER_WHISPER = "MONSTER",
@@ -1863,6 +1883,9 @@ local eventCategories = {
 	DBM_NameplateResume = "DBM",
 	DBM_EnemyEngaged = "DBM",
 	PLAYER_TARGET_CHANGED = "NONE",
+	PLAYER_FOCUS_CHANGED = "NONE",
+	UNIT_DIED = "NONE",
+	UNIT_FLAGS = "NONE",
 	CHAT_MSG_ADDON = "NONE",
 	CHAT_MSG_RAID_WARNING = "NONE",
 	NAME_PLATE_UNIT_ADDED = "NONE",
@@ -1916,6 +1939,17 @@ do
 		"boss6", "boss7", "boss8", "boss9", "boss10",
 		"boss11", "boss12", "boss13", "boss14", "boss15",
 		"arena1", "arena2", "arena3", "arena4", "arena5",
+	}
+	local encounterStartUnits = {
+		"target", "focus",
+		"nameplate1", "nameplate2", "nameplate3", "nameplate4", "nameplate5",
+		"nameplate6", "nameplate7", "nameplate8", "nameplate9", "nameplate10",
+		"nameplate11", "nameplate12", "nameplate13", "nameplate14", "nameplate15",
+		"nameplate16", "nameplate17", "nameplate18", "nameplate19", "nameplate20",
+		"nameplate21", "nameplate22", "nameplate23", "nameplate24", "nameplate25",
+		"nameplate26", "nameplate27", "nameplate28", "nameplate29", "nameplate30",
+		"nameplate31", "nameplate32", "nameplate33", "nameplate34", "nameplate35",
+		"nameplate36", "nameplate37", "nameplate38", "nameplate39", "nameplate40",
 	}
 
 	function eventHandler(_, event, ...)
@@ -1989,6 +2023,24 @@ do
 					end
 					local playerInfoLine = strjoin("#", tostringall(name, class, TSUnitGUID(unit), specId, role, position, talents))
 					currentLog.total[#currentLog.total+1] = format("<%.2f %s> [%s] %s", t, time, "PLAYER_INFO", playerInfoLine)
+				end
+			end
+			if RETAIL or FOREVER then
+				for i = 1, #encounterStartUnits do
+					local unit = encounterStartUnits[i]
+					if UnitExists(unit) and not UnitIsPlayer(unit) then
+						local level = UnitLevel(unit)
+						if level == -1 or level > 0 then
+							local isDead = UnitIsDead(unit)
+							if isDead then
+								deadUnits[unit] = true
+							end
+							local powerType, powerToken = UnitPowerType(unit)
+							local inCombat = UnitAffectingCombat(unit)
+							local guid = TSUnitGUID(unit)
+							currentLog.total[#currentLog.total+1] = format("<%.2f %s> [ENCOUNTER_START_UNIT] -%s- [Level:%s#Classification:%s#CanAttack:%s#PowerType:%s/%s#Combat:%s#Dead:%s#Name:%s#GUID:%s]", t, time, tostringall(unit, mapvalues(ReplaceSecrets, level, UnitClassification(unit), UnitCanAttack("player", unit), powerType, powerToken, inCombat, isDead, TSUnitName(unit), guid)))
+						end
+					end
 				end
 			end
 		else
