@@ -1247,7 +1247,7 @@ do
 			local name = TSUnitName(unit)
 			if name == "<secret>" then
 				local powerType, powerToken = UnitPowerType(unit)
-				if UnitSpellTargetName then
+				if UnitSpellTargetName and (UnitCastingInfo(unit) or UnitChannelInfo(unit)) then
 					local showSpellTarget = UnitShouldDisplaySpellTargetName(unit)
 					local spellTargetName = UnitSpellTargetName(unit)
 					if showSpellTarget or spellTargetName then
