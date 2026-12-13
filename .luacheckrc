@@ -87,6 +87,9 @@ read_globals = {
 	"UnitPowerBarID",
 	"UnitPowerMax",
 	"UnitPowerType",
+	"UnitShouldDisplaySpellTargetName",
+	"UnitSpellTargetClass",
+	"UnitSpellTargetName",
 	"UnitTokenFromGUID",
 
 	-- WoW (misc)

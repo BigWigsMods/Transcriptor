@@ -55,6 +55,7 @@ local debugprofilestop = debugprofilestop
 local C_Scenario, C_DeathInfo_GetSelfResurrectOptions, Enum = C_Scenario, C_DeathInfo.GetSelfResurrectOptions, Enum
 local IsEncounterInProgress, IsEncounterLimitingResurrections, IsEncounterSuppressingRelease = C_InstanceEncounter.IsEncounterInProgress, C_InstanceEncounter.IsEncounterLimitingResurrections, C_InstanceEncounter.IsEncounterSuppressingRelease
 local UnitIsFriend, UnitIsPlayer, UnitIsDead, UnitCastingInfo, UnitChannelInfo = UnitIsFriend, UnitIsPlayer, UnitIsDead, UnitCastingInfo, UnitChannelInfo
+local UnitShouldDisplaySpellTargetName, UnitSpellTargetName, UnitSpellTargetClass = UnitShouldDisplaySpellTargetName, UnitSpellTargetName, UnitSpellTargetClass
 local UnitCanAttack, UnitExists, UnitIsVisible, UnitClassification, UnitAffectingCombat = UnitCanAttack, UnitExists, UnitIsVisible, UnitClassification, UnitAffectingCombat
 local UnitPower, UnitPowerMax, UnitPowerType, UnitHealth, UnitHealthMax = UnitPower, UnitPowerMax, UnitPowerType, UnitHealth, UnitHealthMax
 local UnitLevel, UnitCreatureType, UnitPercentHealthFromGUID, UnitTokenFromGUID = UnitLevel, UnitCreatureType, UnitPercentHealthFromGUID, UnitTokenFromGUID
@@ -1110,10 +1111,16 @@ do
 		end
 	end
 
-	local function LogSecretSpellcast(unit, castId, spellId, ...)
+	local function LogSecretSpellcast(isStart, unit, castId, spellId, ...)
 		if safeUnit(unit) then
 			local info = strjoin(":", tostringall(mapvalues(ReplaceSecrets, unit, castId, spellId, ...)))
 			local powerType, powerToken = UnitPowerType(unit)
+			if isStart and UnitSpellTargetName then
+				local showSpellTarget = UnitShouldDisplaySpellTargetName(unit)
+				local spellTargetName = UnitSpellTargetName(unit)
+				local spellTargetClass = UnitSpellTargetClass(unit)
+				return format("%s#%s#{Target:%s} [Level:%s#Classification:%s#CanAttack:%s#PowerType:%s/%s#SpellTarget:%s/%s/%s] [[%s]]", tostringall(mapvalues(ReplaceSecrets, TSUnitName(unit), TSUnitGUID(unit), TSUnitName(unit.."target"), UnitLevel(unit), UnitClassification(unit), UnitCanAttack("player", unit), powerType, powerToken, showSpellTarget, spellTargetName, spellTargetClass, info)))
+			end
 			return format("%s#%s#{Target:%s} [Level:%s#Classification:%s#CanAttack:%s#PowerType:%s/%s] [[%s]]", tostringall(mapvalues(ReplaceSecrets, TSUnitName(unit), TSUnitGUID(unit), TSUnitName(unit.."target"), UnitLevel(unit), UnitClassification(unit), UnitCanAttack("player", unit), powerType, powerToken, info)))
 		end
 	end
@@ -1121,7 +1128,7 @@ do
 	function sh.UNIT_SPELLCAST_STOP(unit, castId, spellId, ...)
 		local isSecret = issecretvalue(spellId)
 		if isSecret then
-			return LogSecretSpellcast(unit, castId, spellId, ...)
+			return LogSecretSpellcast(false, unit, castId, spellId, ...)
 		elseif safeUnit(unit) then
 			local maxHP = UnitHealthMax(unit)
 			local maxPower = UnitPowerMax(unit)
@@ -1135,7 +1142,7 @@ do
 	function sh.UNIT_SPELLCAST_INTERRUPTED(unit, castId, spellId, ...)
 		local isSecret = issecretvalue(spellId)
 		if isSecret then
-			return LogSecretSpellcast(unit, castId, spellId, ...)
+			return LogSecretSpellcast(false, unit, castId, spellId, ...)
 		elseif safeUnit(unit) then
 			if TIMERS_SPECIAL_EVENTS.UNIT_SPELLCAST_INTERRUPTED[spellId] then
 				local name = TIMERS_SPECIAL_EVENTS.UNIT_SPELLCAST_INTERRUPTED[spellId][MobId(UnitGUID(unit))]
@@ -1156,7 +1163,7 @@ do
 	function sh.UNIT_SPELLCAST_SUCCEEDED(unit, castId, spellId, ...)
 		local isSecret = issecretvalue(spellId)
 		if isSecret then
-			return LogSecretSpellcast(unit, castId, spellId, ...)
+			return LogSecretSpellcast(false, unit, castId, spellId, ...)
 		elseif safeUnit(unit) then
 			if castId ~= prevCast then
 				prevCast = castId
@@ -1199,7 +1206,7 @@ do
 	function sh.UNIT_SPELLCAST_START(unit, castId, spellId, ...)
 		local isSecret = issecretvalue(spellId)
 		if isSecret then
-			return LogSecretSpellcast(unit, castId, spellId, ...)
+			return LogSecretSpellcast(true, unit, castId, spellId, ...)
 		elseif safeUnit(unit) then
 			local _, _, _, startTime, endTime = UnitCastingInfo(unit)
 			local time = ((endTime or 0) - (startTime or 0)) / 1000
@@ -1214,7 +1221,7 @@ do
 	function sh.UNIT_SPELLCAST_CHANNEL_START(unit, castId, spellId, ...)
 		local isSecret = issecretvalue(spellId)
 		if isSecret then
-			return LogSecretSpellcast(unit, castId, spellId, ...)
+			return LogSecretSpellcast(true, unit, castId, spellId, ...)
 		elseif safeUnit(unit) then
 			local _, _, _, startTime, endTime = UnitChannelInfo(unit)
 			local time = ((endTime or 0) - (startTime or 0)) / 1000
@@ -1240,6 +1247,14 @@ do
 			local name = TSUnitName(unit)
 			if name == "<secret>" then
 				local powerType, powerToken = UnitPowerType(unit)
+				if UnitSpellTargetName then
+					local showSpellTarget = UnitShouldDisplaySpellTargetName(unit)
+					local spellTargetName = UnitSpellTargetName(unit)
+					if showSpellTarget or spellTargetName then
+						local spellTargetClass = UnitSpellTargetClass(unit)
+						return format("%s#%s#Target: %s#TargetOfTarget: %s#Level:%s#Classification:%s#CanAttack:%s#PowerType:%s/%s#SpellTarget:%s/%s/%s", unit, tostringall(mapvalues(ReplaceSecrets, name, TSUnitName(unit.."target"), TSUnitName(unit.."targettarget"), UnitLevel(unit), UnitClassification(unit), UnitCanAttack("player", unit), powerType, powerToken, showSpellTarget, spellTargetName, spellTargetClass)))
+					end
+				end
 				return format("%s#%s#Target: %s#TargetOfTarget: %s#Level:%s#Classification:%s#CanAttack:%s#PowerType:%s/%s", unit, tostringall(mapvalues(ReplaceSecrets, name, TSUnitName(unit.."target"), TSUnitName(unit.."targettarget"), UnitLevel(unit), UnitClassification(unit), UnitCanAttack("player", unit), powerType, powerToken)))
 			else
 				local targetOfTarget = TSUnitName(unit.."targettarget")
