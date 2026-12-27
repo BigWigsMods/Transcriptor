@@ -33,6 +33,12 @@ local collectPlayerAuras = nil
 local hiddenUnitAuraCollector = nil
 local playerSpellCollector = nil
 local deadUnits = nil
+local flightStartTimes = {
+	controlLost = nil,
+	mount = nil,
+	vehicle = nil,
+}
+local savedGossipOptions = nil
 local hiddenAuraPermList = {
 	[5384] = true, -- Feign Death
 	[209997] = true, -- Play Dead (Hunter Pet)
@@ -1074,6 +1080,112 @@ end
 function sh.PLAYER_REGEN_ENABLED()
 	return "-Leaving combat!"
 end
+do
+	local HasFullControl = HasFullControl
+	local UnitOnTaxi = UnitOnTaxi
+	local GetActiveLossOfControlData = C_LossOfControl and C_LossOfControl.GetActiveLossOfControlData
+	local GetActiveLossOfControlDataCount = C_LossOfControl and C_LossOfControl.GetActiveLossOfControlDataCount
+	local GetActiveLossOfControlDataByUnit = C_LossOfControl and C_LossOfControl.GetActiveLossOfControlDataByUnit
+	local GetActiveLossOfControlDataCountByUnit = C_LossOfControl and C_LossOfControl.GetActiveLossOfControlDataCountByUnit
+
+	local function formatLossOfControl(unit)
+		local isPlayer = not unit or unit == "player"
+		local count = 0
+		if isPlayer then
+			count = GetActiveLossOfControlDataCount and GetActiveLossOfControlDataCount() or 0
+		elseif GetActiveLossOfControlDataCountByUnit then
+			count = GetActiveLossOfControlDataCountByUnit(unit) or 0
+		end
+		local header = isPlayer
+			and format("FullControl:%s#Count:%s", tostringall(mapvalues(ReplaceSecrets, HasFullControl(), count)))
+			or format("Count:%s", tostring(ReplaceSecrets(count)))
+		if issecretvalue(count) or count <= 0 then
+			return header
+		end
+		local entries = {}
+		for i = 1, count do
+			local data = isPlayer
+				and (GetActiveLossOfControlData and GetActiveLossOfControlData(i))
+				or (GetActiveLossOfControlDataByUnit and GetActiveLossOfControlDataByUnit(unit, i))
+			if data and not issecretvalue(data) then
+				entries[#entries+1] = format(
+					"[%d:prio=%s#disp=%s#type=%s#id=%s#dur=%s#rem=%s#text=%s]",
+					i,
+					tostringall(mapvalues(ReplaceSecrets, data.priority, data.displayType, data.locType, data.spellID, data.duration, data.timeRemaining, data.displayText))
+				)
+			else
+				entries[#entries+1] = format("[%d:%s]", i, tostring(ReplaceSecrets(data)))
+			end
+		end
+		return format("%s %s", header, tconcat(entries, " "))
+	end
+
+	function sh.PLAYER_CONTROL_LOST()
+		flightStartTimes.controlLost = debugprofilestop() / 1000
+		local onTaxi = UnitOnTaxi("player")
+		local locInfo = formatLossOfControl("player")
+		return format("OnTaxi:%s#%s", tostring(onTaxi), locInfo)
+	end
+	function sh.PLAYER_CONTROL_GAINED()
+		local onTaxi = UnitOnTaxi("player")
+		local locInfo = formatLossOfControl("player")
+		local startTime = flightStartTimes.controlLost
+		if startTime then
+			flightStartTimes.controlLost = nil
+			local duration = (debugprofilestop() / 1000) - startTime
+			return format("OnTaxi:%s#Duration:%.2fs#%s", tostring(onTaxi), duration, locInfo)
+		end
+		return format("OnTaxi:%s#%s", tostring(onTaxi), locInfo)
+	end
+	function sh.LOSS_OF_CONTROL_ADDED(unitTarget, effectIndex)
+		local unitStr = tostring(ReplaceSecrets(unitTarget))
+		local idxStr = tostring(ReplaceSecrets(effectIndex))
+		return format("-%s- [Index:%s] %s", unitStr, idxStr, formatLossOfControl(unitTarget))
+	end
+	function sh.LOSS_OF_CONTROL_UPDATE(unitTarget)
+		local unitStr = tostring(ReplaceSecrets(unitTarget))
+		return format("-%s- %s", unitStr, formatLossOfControl(unitTarget))
+	end
+end
+
+do
+	local IsMounted, UnitOnTaxi = IsMounted, UnitOnTaxi
+	function sh.PLAYER_MOUNT_DISPLAY_CHANGED()
+		local isMounted = IsMounted()
+		local onTaxi = UnitOnTaxi("player")
+		local onTaxiText = tostring(onTaxi)
+		if isMounted then
+			flightStartTimes.mount = debugprofilestop() / 1000
+			return format("Mounted:true#OnTaxi:%s", onTaxiText)
+		end
+		local startTime = flightStartTimes.mount
+		if startTime then
+			flightStartTimes.mount = nil
+			local duration = (debugprofilestop() / 1000) - startTime
+			return format("Mounted:false#OnTaxi:%s#Duration:%.2fs", onTaxiText, duration)
+		end
+		return format("Mounted:false#OnTaxi:%s", onTaxiText)
+	end
+
+	function sh.UNIT_ENTERED_VEHICLE(unitTarget, showVehicleFrame, isControlSeat, vehicleUIIndicatorID, vehicleGUID, mayChooseExit, hasPitch)
+		if unitTarget ~= "player" then return end
+		flightStartTimes.vehicle = debugprofilestop() / 1000
+		local vehicleName = TSUnitName("vehicle")
+		local hasPitchText = tostring(hasPitch)
+		return format("Vehicle:%s#%s#ShowFrame:%s#ControlSeat:%s#IndicatorID:%s#MayChooseExit:%s#HasPitch:%s", vehicleName, tostring(vehicleGUID), tostring(showVehicleFrame), tostring(isControlSeat), tostring(vehicleUIIndicatorID), tostring(mayChooseExit), hasPitchText)
+	end
+
+	function sh.UNIT_EXITED_VEHICLE(unitTarget)
+		if unitTarget ~= "player" then return end
+		local startTime = flightStartTimes.vehicle
+		if startTime then
+			flightStartTimes.vehicle = nil
+			local duration = (debugprofilestop() / 1000) - startTime
+			return format("Duration:%.2fs", duration)
+		end
+		return "Exited"
+	end
+end
 
 do
 	local UnitIsUnit = UnitIsUnit
@@ -1112,7 +1224,7 @@ do
 	end
 
 	local function LogSecretSpellcast(isStart, unit, castId, spellId, ...)
-		if safeUnit(unit) then
+		if safeUnit(unit) or unit == "player" then
 			local info = strjoin(":", tostringall(mapvalues(ReplaceSecrets, unit, castId, spellId, ...)))
 			local powerType, powerToken = UnitPowerType(unit)
 			if isStart and UnitSpellTargetName then
@@ -1713,16 +1825,96 @@ function sh.NAME_PLATE_UNIT_REMOVED(unit)
 	end
 end
 
-function sh.GOSSIP_SHOW()
-	local guid = UnitGUID("npc")
-	local gossipOptions = C_GossipInfo_GetOptions()
-	if gossipOptions[1] then
-		local gossipTbl = {}
-		for i = 1, #gossipOptions do
-			gossipTbl[i] = strjoin(":", gossipOptions[i].gossipOptionID or "nil", gossipOptions[i].name or "")
-		end
-		return strjoin("#", "GUID", ReplaceSecrets(guid), tconcat(gossipTbl, ","))
+do
+	local function sortGossipOptions(leftInfo, rightInfo)
+		return leftInfo.orderIndex < rightInfo.orderIndex
 	end
+
+	local function getSortedGossipOptions()
+		local options = C_GossipInfo_GetOptions()
+		if options[1] then
+			tsort(options, sortGossipOptions)
+			return options
+		end
+		local frameOptions = GossipFrame.gossipOptions
+		if frameOptions and frameOptions[1] then
+			return frameOptions
+		end
+		return options
+	end
+
+	function sh.GOSSIP_SHOW()
+		local npcName = TSUnitName("npc")
+		local npcGUID = TSUnitGUID("npc")
+		local gossipOptions = getSortedGossipOptions()
+		savedGossipOptions = gossipOptions
+		if gossipOptions[1] then
+			local gossipTbl = {}
+			for i = 1, #gossipOptions do
+				local option = gossipOptions[i]
+				local optionID = option.gossipOptionID or "nil"
+				local orderIndex = option.orderIndex
+				local optionName = option.name or ""
+				gossipTbl[i] = format("[%d:id=%s#order=%s#name=%s]", i, tostring(optionID), tostring(orderIndex), optionName)
+			end
+			local optionsText = tconcat(gossipTbl, " ")
+			return format("Name:%s#GUID:%s#Options:%d %s", npcName, npcGUID, #gossipOptions, optionsText)
+		end
+		return format("Name:%s#GUID:%s#Options:0", npcName, npcGUID)
+	end
+
+	function sh.GOSSIP_CLOSED(interactionIsContinuing)
+		local npcName = TSUnitName("npc")
+		local npcGUID = TSUnitGUID("npc")
+		return format("InteractionContinuing:%s#Name:%s#GUID:%s", tostring(interactionIsContinuing), npcName, npcGUID)
+	end
+
+	function sh.GOSSIP_CONFIRM(gossipID, text, cost)
+		local npcName = TSUnitName("npc")
+		local npcGUID = TSUnitGUID("npc")
+		local confirmText = text or ""
+		return format("OptionID:%s#Cost:%s#Name:%s#GUID:%s#Text:%s", tostring(gossipID), tostring(cost), npcName, npcGUID, confirmText)
+	end
+
+	local function logGossipSelection(functionName, isByID, argValue, confirmed)
+		if not logging or TranscriptIgnore["GOSSIP_SHOW"] then
+			return
+		end
+		local options = getSortedGossipOptions()
+		if not options[1] and savedGossipOptions then
+			options = savedGossipOptions
+		end
+		local matchedOption, matchedIndex
+		for i = 1, #options do
+			local option = options[i]
+			if (isByID and option.gossipOptionID == argValue) or (not isByID and option.orderIndex == argValue) then
+				matchedOption = option
+				matchedIndex = i
+				break
+			end
+		end
+		local npcName = TSUnitName("npc")
+		local npcGUID = TSUnitGUID("npc")
+		local optionID = matchedOption and matchedOption.gossipOptionID or (isByID and argValue or nil)
+		local orderIndex = matchedOption and matchedOption.orderIndex or (not isByID and argValue or nil)
+		local optionName = matchedOption and matchedOption.name or ""
+		local line = format("Index:%s#OptionID:%s#OrderIndex:%s#OptionName:%s#Name:%s#GUID:%s", tostring(matchedIndex), tostring(optionID), tostring(orderIndex), optionName, npcName, npcGUID)
+		if confirmed ~= nil then
+			local confirmedText = tostring(confirmed)
+			line = format("%s#Confirmed:%s", line, confirmedText)
+		end
+		local stop = debugprofilestop() / 1000
+		local t = stop - logStartTime
+		local time = date("%H:%M:%S")
+		currentLog.total[#currentLog.total+1] = format("<%.2f %s> [%s] %s", t, time, functionName, line)
+	end
+
+	hooksecurefunc(C_GossipInfo, "SelectOption", function(optionID, _, confirmed)
+		logGossipSelection("C_GossipInfo.SelectOption()", true, optionID, confirmed)
+	end)
+	hooksecurefunc(C_GossipInfo, "SelectOptionByIndex", function(orderIndex, _, confirmed)
+		logGossipSelection("C_GossipInfo.SelectOptionByIndex()", false, orderIndex, confirmed)
+	end)
 end
 
 function sh.ENCOUNTER_END(id, name, diff, size, status, unitInfo)
@@ -1792,6 +1984,11 @@ local wowEvents = {
 	"ZONE_CHANGED_NEW_AREA",
 	"NAME_PLATE_UNIT_ADDED",
 	"GOSSIP_SHOW",
+	"GOSSIP_CLOSED",
+	"GOSSIP_CONFIRM",
+	"PLAYER_MOUNT_DISPLAY_CHANGED",
+	"UNIT_ENTERED_VEHICLE",
+	"UNIT_EXITED_VEHICLE",
 	-- Scenarios
 	"SCENARIO_UPDATE",
 	"SCENARIO_CRITERIA_UPDATE",
@@ -1813,6 +2010,10 @@ else
 	wowEvents[#wowEvents+1] = "UNIT_FLAGS"
 	wowEvents[#wowEvents+1] = "UNIT_DIED"
 	wowEvents[#wowEvents+1] = "NAME_PLATE_UNIT_REMOVED"
+	wowEvents[#wowEvents+1] = "PLAYER_CONTROL_LOST"
+	wowEvents[#wowEvents+1] = "PLAYER_CONTROL_GAINED"
+	wowEvents[#wowEvents+1] = "LOSS_OF_CONTROL_ADDED"
+	wowEvents[#wowEvents+1] = "LOSS_OF_CONTROL_UPDATE"
 end
 
 local eventCategories = {
@@ -1906,6 +2107,15 @@ local eventCategories = {
 	NAME_PLATE_UNIT_ADDED = "NONE",
 	NAME_PLATE_UNIT_REMOVED = "NONE",
 	GOSSIP_SHOW = "NONE",
+	GOSSIP_CLOSED = "NONE",
+	GOSSIP_CONFIRM = "NONE",
+	PLAYER_CONTROL_LOST = "NONE",
+	PLAYER_CONTROL_GAINED = "NONE",
+	PLAYER_MOUNT_DISPLAY_CHANGED = "NONE",
+	UNIT_ENTERED_VEHICLE = "NONE",
+	UNIT_EXITED_VEHICLE = "NONE",
+	LOSS_OF_CONTROL_ADDED = "NONE",
+	LOSS_OF_CONTROL_UPDATE = "NONE",
 }
 Transcriptor.EventCategories = eventCategories
 
@@ -2921,6 +3131,8 @@ function Transcriptor:StopLog(silent)
 		hiddenUnitAuraCollector = nil
 		playerSpellCollector = nil
 		deadUnits = nil
+		flightStartTimes = { controlLost = nil, mount = nil, vehicle = nil }
+		savedGossipOptions = nil
 		prevEncounterStart = nil
 
 		return logName
