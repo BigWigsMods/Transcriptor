@@ -100,7 +100,6 @@ read_globals = {
 	-- WoW (misc)
 	"ChatFontNormal",
 	"CLOSE",
-	"CloseDropDownMenus",
 	"CreateFrame",
 	"debugprofilestop",
 	"MenuUtil",

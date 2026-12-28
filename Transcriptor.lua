@@ -1411,8 +1411,9 @@ do
 		if UnitIsDead(unit) then
 			if not deadUnits[unit] and safeUnit(unit) then
 				deadUnits[unit] = true
+				local name = TSUnitName(unit)
 				local guid = TSUnitGUID(unit)
-				return format("-%s- [Dead:true#Level:%s#Classification:%s#CanAttack:%s#Name:%s#GUID:%s]", tostringall(unit, mapvalues(ReplaceSecrets, UnitLevel(unit), UnitClassification(unit), UnitCanAttack("player", unit), TSUnitName(unit), guid)))
+				return format("-%s- [Dead:true#Level:%s#Classification:%s#CanAttack:%s#Name:%s#GUID:%s]", tostringall(unit, mapvalues(ReplaceSecrets, UnitLevel(unit), UnitClassification(unit), UnitCanAttack("player", unit), name, guid)))
 			end
 		elseif deadUnits[unit] then
 			deadUnits[unit] = nil
@@ -1421,8 +1422,17 @@ do
 
 	function sh.UNIT_FLAGS(unit)
 		if bossUnits[unit] or (safeUnit(unit) and UnitLevel(unit) == -1 and not UnitIsFriend("player", unit)) then
+			local name = TSUnitName(unit)
 			local guid = TSUnitGUID(unit)
-			return format("-%s- [Combat:%s#CanAttack:%s#IsVisible:%s#Dead:%s#Name:%s#GUID:%s]", tostringall(unit, mapvalues(ReplaceSecrets, UnitAffectingCombat(unit), UnitCanAttack("player", unit), UnitIsVisible(unit), UnitIsDead(unit), TSUnitName(unit), guid)))
+			return format("-%s- [Combat:%s#CanAttack:%s#IsVisible:%s#Dead:%s#Name:%s#GUID:%s]", tostringall(unit, mapvalues(ReplaceSecrets, UnitAffectingCombat(unit), UnitCanAttack("player", unit), UnitIsVisible(unit), UnitIsDead(unit), name, guid)))
+		end
+	end
+
+	function sh.UNIT_ATTACK_SPEED(unit)
+		if safeUnit(unit) and UnitCanAttack("player", unit) then
+			local name = TSUnitName(unit)
+			local guid = TSUnitGUID(unit)
+			return format("-%s- [Level:%s#Classification:%s#Name:%s#GUID:%s]", tostringall(unit, mapvalues(ReplaceSecrets, UnitLevel(unit), UnitClassification(unit), name, guid)))
 		end
 	end
 end
@@ -2014,6 +2024,7 @@ else
 	wowEvents[#wowEvents+1] = "PLAYER_CONTROL_GAINED"
 	wowEvents[#wowEvents+1] = "LOSS_OF_CONTROL_ADDED"
 	wowEvents[#wowEvents+1] = "LOSS_OF_CONTROL_UPDATE"
+	wowEvents[#wowEvents+1] = "UNIT_ATTACK_SPEED"
 end
 
 local eventCategories = {
@@ -2116,6 +2127,7 @@ local eventCategories = {
 	UNIT_EXITED_VEHICLE = "NONE",
 	LOSS_OF_CONTROL_ADDED = "NONE",
 	LOSS_OF_CONTROL_UPDATE = "NONE",
+	UNIT_ATTACK_SPEED = "NONE",
 }
 Transcriptor.EventCategories = eventCategories
 
